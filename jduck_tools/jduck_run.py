@@ -129,8 +129,6 @@ class StandHold:
             self.zero_since = t
         u = t - self.zero_since - self.delay_s
         return float(np.clip(1.0 - u / self.fade_s, 0.0, 1.0))
-
-
 # ---------------------------------------------------------------- joints
 class Joints:
     """14 servos over the bus: ADC <-> URDF rad via calibration.yaml."""

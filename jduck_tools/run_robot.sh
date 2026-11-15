@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # jduck 真机启动（泰山派上运行）。等价于 2026-11-09 晚上手敲的那条长命令，参数都有默认值。
 #
-#   jduck_tools/run_robot.sh                          # 默认：O1 模型（原版固件），键盘控制
+#   jduck_tools/run_robot.sh                          # 默认：N1 模型（修改版固件 KP=8），键盘控制
 #   jduck_tools/run_robot.sh -m models/xxx.onnx       # 换模型
 #   jduck_tools/run_robot.sh --hold-home              # 只移到 HOME 并保持（不跑策略）
 #   jduck_tools/run_robot.sh --log /userdata/a.npz    # 录每一拍的数据（给 jitter_compare.py / real_calib.py）
 #   jduck_tools/run_robot.sh -- --max-ticks 1250      # `--` 之后的参数原样传给 jduck_run.py
 #
 # 选项：
-#   -m, --model PATH     策略 ONNX（默认 models/jduck_O1_orig_full.onnx）
+#   -m, --model PATH     策略 ONNX（默认 models/jduck_N1_k8_calm0.3_caps5.onnx）
 #   --vx/--vy/--wz V     按键速度上限（默认 0.08 / 0.05 / 0.25）
 #   --tilt DEG           倾斜超过就卸力（默认 20）
 #   --ramp S             上电后移到 HOME 用几秒（默认 10）
@@ -23,7 +23,7 @@ set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 cd "$REPO"
 
-MODEL=models/jduck_O1_orig_full.onnx
+MODEL=models/jduck_N1_k8_calm0.3_caps5.onnx
 VX=0.08; VY=0.05; WZ=0.25; TILT=20; RAMP=10; BLEND=1
 EXTRA=()
 while [ $# -gt 0 ]; do

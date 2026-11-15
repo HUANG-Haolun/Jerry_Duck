@@ -6,99 +6,99 @@ margin_rad: 0.03490658503988659
 joints:
   left_hip_yaw:
     id: 12
-    adc_zero: 774
+    adc_zero: 795
     sign: 1
-    adc_min: 364
-    adc_max: 853
+    adc_min: 362
+    adc_max: 869
     jumps: 0
   left_hip_roll:
     id: 11
-    adc_zero: 229
+    adc_zero: 502
     sign: -1
-    adc_min: 145
-    adc_max: 568
+    adc_min: 415
+    adc_max: 840
     jumps: 0
   left_hip_pitch:
     id: 8
-    adc_zero: 244
+    adc_zero: 208
     sign: -1
-    adc_min: 162
-    adc_max: 858
+    adc_min: 130
+    adc_max: 823
     jumps: 0
   left_knee:
     id: 9
-    adc_zero: 487
+    adc_zero: 496
     sign: 1
-    adc_min: 234
-    adc_max: 848
+    adc_min: 244
+    adc_max: 850
     jumps: 0
   left_ankle:
     id: 10
-    adc_zero: 480
+    adc_zero: 479
     sign: 1
-    adc_min: 234
-    adc_max: 788
+    adc_min: 236
+    adc_max: 797
     jumps: 0
   neck_pitch:
     id: 1
-    adc_zero: 492
+    adc_zero: 498
     sign: -1
-    adc_min: 165
-    adc_max: 742
+    adc_min: 238
+    adc_max: 806
     jumps: 0
   head_pitch:
     id: 2
-    adc_zero: 517
+    adc_zero: 482
     sign: 1
-    adc_min: 188
-    adc_max: 849
+    adc_min: 172
+    adc_max: 824
     jumps: 0
   head_yaw:
     id: 3
-    adc_zero: 488
+    adc_zero: 518
     sign: 1
-    adc_min: 350
-    adc_max: 598
+    adc_min: 373
+    adc_max: 627
     jumps: 0
   head_roll:
     id: 5
-    adc_zero: 472
+    adc_zero: 479
     sign: 1
-    adc_min: 418
-    adc_max: 519
+    adc_min: 465
+    adc_max: 546
     jumps: 0
   right_hip_yaw:
     id: 7
-    adc_zero: 215
+    adc_zero: 235
     sign: 1
-    adc_min: 134
-    adc_max: 622
+    adc_min: 158
+    adc_max: 657
     jumps: 0
   right_hip_roll:
     id: 16
-    adc_zero: 522
+    adc_zero: 469
     sign: -1
-    adc_min: 166
-    adc_max: 594
+    adc_min: 131
+    adc_max: 551
     jumps: 0
   right_hip_pitch:
     id: 13
-    adc_zero: 768
+    adc_zero: 772
     sign: -1
-    adc_min: 148
-    adc_max: 846
+    adc_min: 160
+    adc_max: 853
     jumps: 0
   right_knee:
     id: 14
-    adc_zero: 520
+    adc_zero: 483
     sign: 1
-    adc_min: 164
-    adc_max: 775
+    adc_min: 117
+    adc_max: 738
     jumps: 0
   right_ankle:
     id: 15
-    adc_zero: 516
+    adc_zero: 503
     sign: 1
-    adc_min: 212
-    adc_max: 770
+    adc_min: 201
+    adc_max: 756
     jumps: 0

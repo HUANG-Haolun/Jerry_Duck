@@ -12,6 +12,7 @@
 | `jduck_N1_k8_calm0.3_caps5.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=8 FF=0 DB=0**，上机前先设 | 能烧修改版固件的时候 |
 | `jduck_N3k4a_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | **KP=4 综合候选**；各方向相对均衡，尚未真机验证 |
 | `jduck_N5k4a_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | 仿真可用；低速前进较直，侧移和快走偏航较大 |
+| `jduck_N8r4c_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | **KP=4 推荐（2026-11-18）**：按 KP=4 阶跃测试的舵机参数训练，1.25/1.4 N·m 过门槛，侧移直，见下 |
 | `jduck_N6home3k4a_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold` | 新 HOME 仿真对照；快退偏航过大 |
 | `jduck_velstand_d1.onnx` | **修改版**，KP=8 FF=0 DB=0 | 同 N1 | **推荐**：一个策略同时会走、会站、摔倒自己爬起来（VelStand） |
 | `jduck_kick_right_k8.onnx` | **修改版**，KP=8 FF=0 DB=0 | 同 N1 | **右脚踢球**（站着时切过去，踢完 3 s 切回走路模型） |
@@ -268,6 +269,38 @@ JDUCK_TORQUE=0.96 JDUCK_NOLOAD=4.8
 | `jduck_N3k4a_kp4.onnx` | `1a0035bc5602748c` |
 | `jduck_N5k4a_kp4.onnx` | `f0816397a97065f9` |
 | `jduck_N6home3k4a_kp4.onnx` | `b8953cc8cae298f4` |
+| `jduck_N8r4c_kp4.onnx` | `9c1342dd209235bd` |
+
+## KP=4 固件推荐：N8r4c（2026-11-18）
+
+```bash
+cd /root/Jerry_Duck && jduck_tools/run_robot.sh -m models/jduck_N8r4c_kp4.onnx --stand-hold --stand-ankle-deg 3
+```
+舵机要先设成 KP=4 FF=0 DB=0（`servo_params.py set --all --kp 4 --ff 0 --db 0 --save`），IMU `pitch_offset_deg: 0`。
+
+为什么换掉 N3：2026-11-17 N3 上真机硬地起步 2 s 就往前栽。KP=4 下吊空阶跃测试（7.72 V）拟合出的舵机是
+1.4 N·m、**空载 6.5 rad/s**（原版固件时是 5.5）；真机硬地步频 2.5 Hz，按 5.5 rad/s 仿真只有 1.25 Hz。
+N8 系列 = N3 配方 + 空载 6.5 + 力矩随机 0.85–1.2；N8k4a/d 在 0.08 m/s 下又站着不迈步，
+N8r4 把相对速度跟踪权重从 2 加到 4（`JDUCK_LIN_REL_W=4`），种子 3（N8r4c）是这一批唯一过门槛的。
+
+校准仿真（`calib_stand_eval.py --fw 4,0,0 --no-load 6.5 --walk --stand-hold --stand-ankle-deg 3`，种子 5–8，每项 15 s）：
+
+| 指令（理想） | 1.25 N·m | 1.4 N·m | 1.55 N·m |
+|---|---|---|---|
+| 前进 0.08（+1.2 m） | +1.16 m，偏航 +21° | +1.16 m，+27° | +1.15 m，**+30°** |
+| 后退 0.08（−1.2 m） | −1.41 m，−10° | −1.45 m，−1° | −1.45 m，+14° |
+| 左移 0.05（+0.8 m） | +0.93 m，+7° | +0.97 m，+9° | +0.98 m，+13° |
+| 右移 0.05（−0.8 m） | −0.76 m，+3° | −0.77 m，+7° | −0.75 m，**+31°** |
+| 左转 0.25（+215°） | +217° | +247° | +264° |
+| 右转 0.25（−215°） | −224° | −223° | −219° |
+| 前进 / 后退 0.2（±3.0 m） | +2.94 m / −3.01 m | +2.79 m / −3.13 m | +2.77 m / −3.01 m |
+| 走 4 s 后停下 | 6 个方向全站住 | 全站住 | 全站住 |
+
+- 不加零速保持时零速每拍目标变化 0.21–0.22°，站姿最大偏离 HOME 1.4–2.1°。
+- 和 N3（同样的新舵机参数、1.4 N·m）比：前进偏航 +27°（N3 −22°）差不多，后退 −1°（N3 −29°）、
+  左右移 +9° / +7°（N3 −15° / −17°）都更直，0.2 m/s 能走满 2.8–3.1 m。
+- 走路时腿部 8 Hz 以上的抖动约 2.0–2.3°（N3 约 1.7°），比 N3 略大。
+- 还没上过真机。仿真里复现不出 N3 在真机上的“走 2 s 后前栽”，所以 N8r4c 上机时一样要扶着。
 
 ## KP=4 固件：N3 / N5 / N6（2026-11-16）
 

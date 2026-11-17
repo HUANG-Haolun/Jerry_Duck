@@ -5,7 +5,12 @@
 set -u
 OUT=~/jduck_ops/n8; mkdir -p $OUT; touch $OUT/.taken
 R=navi@10.229.20.227; RRL=/home/navi/rl_control
+# 2026-11-17 23:40: N8k4a/N8k4d stand still at 0.08 m/s forward (+0.01 m) — the low-speed stall again with the
+# faster 6.5 rad/s servo; N8k4b walks but yaws 28–37°. Front of the queue: stronger relative speed tracking.
 QUEUE=(
+  "N8r4a|1|JDUCK_LIN_REL_W=4"
+  "N8r4b|2|JDUCK_LIN_REL_W=4"
+  "N8r4c|3|JDUCK_LIN_REL_W=4"
   "N8k4c|3|"
   "N8k4d|4|"
   "N8s20a|1|JDUCK_CAPS_S=20"

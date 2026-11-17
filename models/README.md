@@ -12,7 +12,8 @@
 | `jduck_N1_k8_calm0.3_caps5.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=8 FF=0 DB=0**，上机前先设 | 能烧修改版固件的时候 |
 | `jduck_N3k4a_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | **KP=4 综合候选**；各方向相对均衡，尚未真机验证 |
 | `jduck_N5k4a_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | 仿真可用；低速前进较直，侧移和快走偏航较大 |
-| `jduck_N8r4c_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | **KP=4 推荐（2026-11-18）**：按 KP=4 阶跃测试的舵机参数训练，1.25/1.4 N·m 过门槛，侧移直，见下 |
+| `jduck_N8s20c_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | **KP=4 推荐（2026-11-18）**：零速保持下三档力矩各方向偏航 ≤ 19°、转弯准；右移偏慢，见下 |
+| `jduck_N8r4c_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | KP=4 备选：不开零速保持也能站（1.25/1.4 N·m 过门槛），前进偏航 21–30° |
 | `jduck_N6home3k4a_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold` | 新 HOME 仿真对照；快退偏航过大 |
 | `jduck_velstand_d1.onnx` | **修改版**，KP=8 FF=0 DB=0 | 同 N1 | **推荐**：一个策略同时会走、会站、摔倒自己爬起来（VelStand） |
 | `jduck_kick_right_k8.onnx` | **修改版**，KP=8 FF=0 DB=0 | 同 N1 | **右脚踢球**（站着时切过去，踢完 3 s 切回走路模型） |
@@ -270,8 +271,34 @@ JDUCK_TORQUE=0.96 JDUCK_NOLOAD=4.8
 | `jduck_N5k4a_kp4.onnx` | `f0816397a97065f9` |
 | `jduck_N6home3k4a_kp4.onnx` | `b8953cc8cae298f4` |
 | `jduck_N8r4c_kp4.onnx` | `9c1342dd209235bd` |
+| `jduck_N8s20c_kp4.onnx` | `77b3886e9e2cc3bb` |
 
-## KP=4 固件推荐：N8r4c（2026-11-18）
+## KP=4 固件推荐：N8s20c（2026-11-18）
+
+```bash
+cd /root/Jerry_Duck && jduck_tools/run_robot.sh -m models/jduck_N8s20c_kp4.onnx --stand-hold --stand-ankle-deg 3
+```
+和下面 N8 同一批，配方是 N8 基础配方 + CAPS 空间平滑 20（`JDUCK_CAPS_S=20`），训练种子 3。**必须加 `--stand-hold`**：
+不开零速保持时站姿偏离 HOME 4.5–4.6°，过不了门槛；开了以后 1.4 / 1.55 N·m 全部门槛通过，1.25 只差站姿 3.1°（门槛 3°）。
+
+校准仿真（`--fw 4,0,0 --no-load 6.5 --walk --stand-hold --stand-ankle-deg 3`，种子 5–8，每项 15 s）：
+
+| 指令（理想） | 1.25 N·m | 1.4 N·m | 1.55 N·m |
+|---|---|---|---|
+| 前进 0.08（+1.2 m） | +1.20 m，偏航 +11° | +1.18 m，+13° | +1.19 m，+11° |
+| 后退 0.08（−1.2 m） | −1.30 m，−7° | −1.33 m，−14° | −1.35 m，−19° |
+| 左移 0.05（+0.8 m） | +1.01 m，+4° | +0.97 m，−5° | +0.94 m，−9° |
+| 右移 0.05（−0.8 m） | **−0.48 m**，+17° | **−0.49 m**，+15° | **−0.51 m**，+11° |
+| 左转 0.25（+215°） | +213° | +215° | +217° |
+| 右转 0.25（−215°） | −195° | −203° | −208° |
+| 前进 / 后退 0.2（±3.0 m） | +2.91 / −3.00 m | +2.88 / −3.09 m | +2.86 / −3.18 m |
+| 走 4 s 后停下 | 全站住 | 全站住 | 全站住 |
+
+- 和 N8r4c 比：前进偏航 11–13°（N8r4c 21–30°），转弯误差 ≤ 9%（N8r4c 最多多转 23%），腿部高频抖约 1.8°（N8r4c 约 2.1°）。
+- 短板：右移只走出理想的 60%（N8r4c 右移能走满），偶尔需要多按一会儿。
+- 还没上过真机，同样要扶着。
+
+## KP=4 固件备选：N8r4c（2026-11-18）
 
 ```bash
 cd /root/Jerry_Duck && jduck_tools/run_robot.sh -m models/jduck_N8r4c_kp4.onnx --stand-hold --stand-ankle-deg 3

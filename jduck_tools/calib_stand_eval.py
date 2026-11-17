@@ -38,6 +38,9 @@ def main():
                    help="with --stand-hold, offset the standing target: left hip pitch +deg, right -deg")
     p.add_argument("--stand-ankle-deg", type=float, default=0.0,
                    help="with --stand-hold, offset the standing target: left ankle +deg, right -deg")
+    p.add_argument("--no-load", type=float, default=None,
+                   help="servo no-load speed rad/s (default = FIT, 5.5 from the stock-firmware step-test; "
+                        "2026-11-17 KP=4 step-test at 7.72 V fits 6.5)")
     p.add_argument("--stall", type=float, default=None,
                    help="servo stall torque N·m (default = the fit, 1.4). 2026-11-11: O8d passed at 1.4 but "
                         "leaned back / fell at ≤ 0.96 on the robot — gate at both ends of the plausible range")
@@ -56,6 +59,8 @@ def main():
                floor=0, timeout_ms=200, params=True))
     if a.stall is not None:
         FIT["stall"] = a.stall
+    if a.no_load is not None:
+        FIT["no_load"] = a.no_load
     cal = Calibration.load(HERE / "calibration.yaml"); smap = load_servo_map(HERE / "servo_map.yaml")
     stand_home_offset = np.zeros(len(jduck_run.JOINTS), np.float32)
     stand_home_offset[jduck_run.JOINTS.index("left_hip_pitch")] = np.radians(a.stand_hip_pitch_deg)

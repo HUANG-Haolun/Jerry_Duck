@@ -12,7 +12,8 @@
 | `jduck_N1_k8_calm0.3_caps5.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=8 FF=0 DB=0**，上机前先设 | 能烧修改版固件的时候 |
 | `jduck_N3k4a_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | **KP=4 综合候选**；各方向相对均衡，尚未真机验证 |
 | `jduck_N5k4a_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | 仿真可用；低速前进较直，侧移和快走偏航较大 |
-| `jduck_N8s20c_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | **KP=4 推荐（2026-11-18）**：零速保持下三档力矩各方向偏航 ≤ 19°、转弯准；右移偏慢，见下 |
+| `jduck_N9d_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | **KP=4 推荐（2026-11-19）**：按“脚底会滑”训练；四个方向都走得满、偏航 ≤ 17°，滑地上也一样，见下 |
+| `jduck_N8s20c_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | KP=4 上一版推荐：各方向偏航 ≤ 19°；右移只走 60% |
 | `jduck_N8r4c_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold --stand-ankle-deg 3` | KP=4 备选：不开零速保持也能站（1.25/1.4 N·m 过门槛），前进偏航 21–30° |
 | `jduck_N6home3k4a_kp4.onnx` | **修改版**（`firmware/ubt12hc_pd/`） | **KP=4 FF=0 DB=0**，`--stand-hold` | 新 HOME 仿真对照；快退偏航过大 |
 | `jduck_velstand_d1.onnx` | **修改版**，KP=8 FF=0 DB=0 | 同 N1 | **推荐**：一个策略同时会走、会站、摔倒自己爬起来（VelStand） |
@@ -272,8 +273,41 @@ JDUCK_TORQUE=0.96 JDUCK_NOLOAD=4.8
 | `jduck_N6home3k4a_kp4.onnx` | `b8953cc8cae298f4` |
 | `jduck_N8r4c_kp4.onnx` | `9c1342dd209235bd` |
 | `jduck_N8s20c_kp4.onnx` | `77b3886e9e2cc3bb` |
+| `jduck_N9d_kp4.onnx` | `85e3de08b145d45e` |
 
-## KP=4 固件推荐：N8s20c（2026-11-18）
+## KP=4 固件推荐：N9d（2026-11-19）
+
+```bash
+cd /root/Jerry_Duck && jduck_tools/run_robot.sh -m models/jduck_N9d_kp4.onnx --stand-hold --stand-ankle-deg 3
+```
+为什么又换：N8s20c 上真机（2026-11-19，软的打印塑料脚底）走几步后越扭越厉害，躯干偏航角速度 std 69°/s
+（仿真 7–9°/s），每次落地都有 ±200°/s 的尖峰，最后往前侧方栽倒。查下来训练里的脚底摩擦随机化（0.7–1.3）
+**从来没生效**：MuJoCo 一个接触的摩擦取两个 geom 的较大值，地面是 1.0，所以脚永远不打滑。
+
+N9 = N8s20c 配方 + 地面摩擦降到 0.3、脚底摩擦每个环境 0.3–1.0 随机（`JDUCK_FOOT_MU=0.3,1.0`）
++ 每 0.5–1.5 s 一下随机偏航扭转（≤ 1 rad/s，`JDUCK_YAW_KICK=1.0`）。N9d 是训练种子 4。
+
+校准仿真（`--fw 4,0,0 --no-load 6.5 --walk --stand-hold --stand-ankle-deg 3`，种子 5–8，每项 15 s；
+“滑地”= 脚底和地面摩擦都是 0.4，力矩 1.4）：
+
+| 指令（理想） | 1.25 N·m | 1.4 N·m | 1.55 N·m | 滑地 μ0.4 |
+|---|---|---|---|---|
+| 前进 0.08（+1.2 m） | +1.09 m，偏航 +14° | +1.09 m，+11° | +1.08 m，+6° | +1.09 m，+10° |
+| 后退 0.08（−1.2 m） | −1.55 m，+4° | −1.60 m，+6° | −1.63 m，+8° | −1.55 m，+17° |
+| 左移 0.05（+0.8 m） | +0.89 m，+8° | +0.90 m，+2° | +0.88 m，−4° | +0.90 m，+3° |
+| 右移 0.05（−0.8 m） | −0.81 m，+5° | −0.82 m，+3° | −0.82 m，+5° | −0.87 m，+12° |
+| 左转 0.25（+215°） | +221° | +218° | +217° | +225° |
+| 右转 0.25（−215°） | −214° | −219° | −223° | −218° |
+| 前进 0.2（+3.0 m） | +2.84 m，+7° | +2.89 m，−2° | +2.91 m，−0° | +2.92 m，+20° |
+| 后退 0.2（−3.0 m） | −2.98 m，+38° | −3.08 m，+36° | −3.12 m，+38° | −2.42 m，**+71°** |
+| 走 4 s 后停下 | 全站住 | 全站住 | 全站住 | 全站住 |
+
+- 1.4 / 1.55 N·m 和滑地全部门槛通过；1.25 只差零速站姿 3.4°、俯仰 +2.0°（门槛 3° / 1.5°）。
+- 和 N8s20c 比：右移从 −0.49 m 变成 −0.82 m（走满了），转弯误差 ≤ 4%，高频抖 1.6–2.2°（差不多）。
+- 短板：0.2 m/s 快速后退会偏 36–38°，滑地上偏 71°。按键速度（0.08）下没问题。
+- 仿真里加了滑脚和扭转，但真机那种“越走越扭”仍未在仿真里复现，上机照样要扶着。
+
+## KP=4 固件上一版推荐：N8s20c（2026-11-18）
 
 ```bash
 cd /root/Jerry_Duck && jduck_tools/run_robot.sh -m models/jduck_N8s20c_kp4.onnx --stand-hold --stand-ankle-deg 3

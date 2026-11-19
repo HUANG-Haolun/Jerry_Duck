@@ -41,6 +41,8 @@ def main():
     p.add_argument("--no-load", type=float, default=None,
                    help="servo no-load speed rad/s (default = FIT, 5.5 from the stock-firmware step-test; "
                         "2026-11-17 KP=4 step-test at 7.72 V fits 6.5)")
+    p.add_argument("--foot-mu", type=float, default=None,
+                   help="foot-pad friction (MJCF 1.0). 2026-11-19: the robot's soft printed-plastic feet slip; gate at 0.4 too")
     p.add_argument("--stall", type=float, default=None,
                    help="servo stall torque N·m (default = the fit, 1.4). 2026-11-11: O8d passed at 1.4 but "
                         "leaned back / fell at ≤ 0.96 on the robot — gate at both ends of the plausible range")
@@ -61,6 +63,8 @@ def main():
         FIT["stall"] = a.stall
     if a.no_load is not None:
         FIT["no_load"] = a.no_load
+    if a.foot_mu is not None:
+        R.FOOT_MU = a.foot_mu
     cal = Calibration.load(HERE / "calibration.yaml"); smap = load_servo_map(HERE / "servo_map.yaml")
     stand_home_offset = np.zeros(len(jduck_run.JOINTS), np.float32)
     stand_home_offset[jduck_run.JOINTS.index("left_hip_pitch")] = np.radians(a.stand_hip_pitch_deg)

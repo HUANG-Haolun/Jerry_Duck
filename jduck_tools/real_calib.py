@@ -109,8 +109,16 @@ class BacklashRobot(S.SimRobot):
             self.mv = np.where(engaged, self.d.qvel[self.va], self.mv)
 
 
+FOOT_MU = None   # foot-pad sliding friction override (calib_stand_eval --foot-mu); MJCF default 1.0
+
+
 def make_robot(cal, smap, home, fw, seed, friction, stall, backlash, extra_delay_ms, damping=None, no_load=4.8):
-    return BacklashRobot(cal, smap, home, fw, seed, friction, stall, backlash, extra_delay_ms, damping, no_load)
+    r = BacklashRobot(cal, smap, home, fw, seed, friction, stall, backlash, extra_delay_ms, damping, no_load)
+    if FOOT_MU is not None:
+        # MuJoCo takes the max of the two geoms' friction for a contact: set the floor as well
+        for n in ("left_foot_collision", "right_foot_collision", "floor"):
+            r.m.geom_friction[mujoco.mj_name2id(r.m, mujoco.mjtObj.mjOBJ_GEOM, n), 0] = FOOT_MU
+    return r
 
 
 class Bus(S.SimBus):

@@ -58,6 +58,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", required=True)
     ap.add_argument("--baud", type=int, default=230400)
+    ap.add_argument("--reply-timeout", type=float, default=0.1,
+                    help="参数命令应答超时；EEPROM 首次写入最多约 25 ms")
     ap.add_argument("--direction", default="none", choices=["none", "rts", "rts-inv"])
     ap.add_argument("--map", type=Path, default=HERE / "servo_map.yaml")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -87,7 +89,7 @@ def main() -> None:
         if not changes and not a.save:
             sys.exit("set 至少要给一个参数（--kp/--ff/--db/--timeout）或 --save")
 
-    with ServoBus(a.port, a.baud, 0.02, a.direction) as bus:
+    with ServoBus(a.port, a.baud, a.reply_timeout, a.direction) as bus:
         for sid in ids:
             for p, v in changes.items():
                 r = bus.transact(sid, CMD_SET_PARAM, (PARAMS[p] << 8) | v)

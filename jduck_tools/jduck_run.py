@@ -143,6 +143,8 @@ class Joints:
         self.bus, self.k = bus, cal.k_rad_per_count
         self.cal = [cal.joints[j] for j in JOINTS]
         self.ids = [servo_map[j] for j in JOINTS]
+        self.last_failed_id = None
+        self.retry_count = 0
         lo_hi = [c.urdf_range(self.k, margin_rad) for c in self.cal]
         self.q_lo = np.array([a for a, _ in lo_hi], np.float32)
         self.q_hi = np.array([b for _, b in lo_hi], np.float32)
@@ -156,11 +158,16 @@ class Joints:
         before the ramp, and in --dry-run.  Unread joints retain q_prev."""
         q = np.empty(len(JOINTS), np.float32) if q_prev is None else q_prev.copy()
         indices = range(len(JOINTS)) if indices is None else indices
+        self.last_failed_id = None
         for i in indices:
             sid = self.ids[i]
             r = self.bus.relax(sid)
             if r is None:
-                return None
+                self.retry_count += 1
+                r = self.bus.relax(sid)
+                if r is None:
+                    self.last_failed_id = sid
+                    return None
             q[i] = self._to_q(i, r.pos)
         return q
 
@@ -170,12 +177,17 @@ class Joints:
         q_target = np.clip(q_target, self.q_lo, self.q_hi)
         q = np.empty(len(JOINTS), np.float32) if q_prev is None else q_prev.copy()
         indices = range(len(JOINTS)) if indices is None else indices
+        self.last_failed_id = None
         for i in indices:
             sid = self.ids[i]
             adc = int(round(self.cal[i].to_adc(float(q_target[i]), self.k)))
             r = self.bus.transact(sid, CMD_MOVE, max(50, min(950, adc)))
             if r is None:
-                return None
+                self.retry_count += 1
+                r = self.bus.transact(sid, CMD_MOVE, max(50, min(950, adc)))
+                if r is None:
+                    self.last_failed_id = sid
+                    return None
             q[i] = self._to_q(i, r.pos)
         return q
 
@@ -306,7 +318,7 @@ def run(args) -> None:
     last_action = np.zeros(len(JOINTS), np.float32)
     q = joints.read_relaxed()
     if q is None:
-        raise SystemExit("读不到全部 14 个舵机")
+        raise SystemExit(f"读不到全部 14 个舵机（失败 ID {joints.last_failed_id}）")
     print("当前姿态与 HOME 的差（度）：", np.round(np.degrees(q - home), 1))
 
     if not args.dry_run:
@@ -327,7 +339,7 @@ def run(args) -> None:
                         f"ramp 时倾斜 {tilt_ramp:.0f}° > {args.max_tilt}°")
                 q_new = joints.move(q_start + (home - q_start) * (i / n))
                 if q_new is None:
-                    raise RuntimeError("ramp 时舵机无应答")
+                    raise RuntimeError(f"ramp 时舵机 ID {joints.last_failed_id} 无应答")
                 q = q_new
                 time.sleep(max(0.0, CONTROL_DT - (time.monotonic() - t0)))
         except BaseException:
@@ -419,7 +431,7 @@ def run(args) -> None:
                 q_new = (joints.read_relaxed(q, active) if args.dry_run else
                          joints.move(target, q, active))
                 if q_new is None:
-                    print("\n舵机无应答，卸力停止")
+                    print(f"\n舵机 ID {joints.last_failed_id} 两次无应答，卸力停止")
                     break
                 sampled_at = time.monotonic()
                 for i in active:
@@ -442,7 +454,7 @@ def run(args) -> None:
                     sys.stdout.write(
                         f"\rcmd vx={cmds.cmd[0]:+.2f} vy={cmds.cmd[1]:+.2f} wz={cmds.cmd[2]:+.2f} | "
                         f"tilt {tilt:4.1f}° | loop {el * 1000:4.1f} ms (worst {worst_dt * 1000:4.1f}) "
-                        f"| max|a| {np.abs(action).max():.2f}   ")
+                        f"| max|a| {np.abs(action).max():.2f} | retry {joints.retry_count}   ")
                     sys.stdout.flush()
                 if args.max_ticks and tick >= args.max_ticks:
                     break
@@ -470,7 +482,8 @@ def main() -> None:
     p.add_argument("--policy", type=Path, required=True)
     p.add_argument("--baud", type=int, default=230400)
     p.add_argument("--direction", default="none", choices=["none", "rts", "rts-inv"])
-    p.add_argument("--timeout", type=float, default=0.004, help="每个舵机应答超时（秒）；14 个要在 20 ms 内跑完")
+    p.add_argument("--timeout", type=float, default=0.006,
+                   help="每个舵机应答超时（秒）；单次失败会对同一 ID 重试一次")
     p.add_argument("--cal", type=Path, default=HERE / "calibration.yaml")
     p.add_argument("--map", type=Path, default=HERE / "servo_map.yaml")
     p.add_argument("--imu-config", type=Path, default=None)

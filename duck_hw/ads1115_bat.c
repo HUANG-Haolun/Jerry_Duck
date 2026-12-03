@@ -5,6 +5,8 @@
 #include <linux/i2c-dev.h>
 #include <sys/ioctl.h>
 #include <stdlib.h>
+#include <string.h>
+#include <time.h>
 
 
 #define I2C_DEV "/dev/i2c-2"
@@ -85,8 +87,15 @@ int ads1115_read_adc(int fd)
 
 
 
-int main()
+int main(int argc, char **argv)
 {
+    int trace = argc == 2 && strcmp(argv[1], "--trace") == 0;
+    if (argc != 1 && !trace)
+    {
+        fprintf(stderr, "Usage: %s [--trace]\n", argv[0]);
+        return 2;
+    }
+
     int fd;
 
 
@@ -108,13 +117,20 @@ int main()
 
 
 
+    if (trace)
+    {
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        puts("monotonic_s,adc,battery_v");
+    }
+
     while(1)
     {
 
         //启动一次转换
         if(ads1115_start_conversion(fd) < 0)
         {
-            printf("ADS1115 write error\n");
+            fprintf(stderr, "ADS1115 write error\n");
+            usleep(10000);
             continue;
         }
 
@@ -130,7 +146,7 @@ int main()
 
         if(adc < 0)
         {
-            printf("ADS1115 read error\n");
+            fprintf(stderr, "ADS1115 read error\n");
             continue;
         }
 
@@ -150,6 +166,20 @@ int main()
         battery_voltage =
             ain_voltage * DIV_RATIO;
 
+        if (trace)
+        {
+            struct timespec sample_time;
+            if (clock_gettime(CLOCK_MONOTONIC, &sample_time) != 0)
+            {
+                perror("clock_gettime");
+                close(fd);
+                return 1;
+            }
+            printf("%lld.%09ld,%d,%.4f\n",
+                   (long long)sample_time.tv_sec, sample_time.tv_nsec,
+                   adc, battery_voltage);
+            continue;
+        }
 
 
         // 电量百分比

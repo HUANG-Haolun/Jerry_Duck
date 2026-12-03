@@ -5,7 +5,10 @@ ros2_ws/log
 __pycache__/
 *.pyc
 firmware/*/build/
-# Claude Code conversation exports
+# Claude Code / Codex conversation exports & recorded run logs
 2026-*-command-message*.txt
+2026-*-this-session-*.txt
 2026-*-urdf.txt
+*codex-session-*.md
+*.npz
 jduck_tools/libjduck_icm.so

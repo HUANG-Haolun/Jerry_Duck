@@ -44,12 +44,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from calibration import JOINTS, Calibration, load_servo_map  # noqa: E402
-from servo_bus import CMD_MOVE, ServoBus  # noqa: E402
+from servo_bus import ADC_MAX, ADC_MIN, CMD_MOVE, ServoBus  # noqa: E402
 
 CONTROL_DT = 0.02
 CMD_DIM = 13
 HEAD_JOINTS = {"neck_pitch", "head_pitch", "head_yaw", "head_roll"}
-FULL_RATE_HEAD_JOINTS = {"head_pitch"}
+FULL_RATE_HEAD_JOINTS = {"neck_pitch", "head_pitch"}
 
 
 # ---------------------------------------------------------------- policy
@@ -114,21 +114,52 @@ class StandHold:
     O18a leaning back 7° and falling backwards), while --hold-home stands still. The policy only walks:
     `delay_s` after the command goes to 0 the action fades to 0 over `fade_s`; a nonzero command hands
     control straight back (the policy keeps seeing the true last_action, so it restarts from what it sent).
+    A separate post-walk delay lets the policy finish a stop while keeping the initial standing behavior.
     scale() returns the factor applied to the raw policy action this tick.
     """
 
-    def __init__(self, delay_s: float = 0.4, fade_s: float = 0.4):
+    def __init__(self, delay_s: float = 0.4, fade_s: float = 0.4, post_walk_delay_s: float | None = None):
         self.delay_s, self.fade_s = delay_s, max(1e-3, fade_s)
+        self.post_walk_delay_s = delay_s if post_walk_delay_s is None else post_walk_delay_s
+        self.has_moved = False
         self.zero_since = None
 
     def scale(self, cmd3, t: float) -> float:
         if float(np.abs(np.asarray(cmd3)).sum()) > 1e-6:
+            self.has_moved = True
             self.zero_since = None
             return 1.0
         if self.zero_since is None:
             self.zero_since = t
-        u = t - self.zero_since - self.delay_s
+        delay = self.post_walk_delay_s if self.has_moved else self.delay_s
+        u = t - self.zero_since - delay
         return float(np.clip(1.0 - u / self.fade_s, 0.0, 1.0))
+
+
+class HeadingHold:
+    """Lock initial heading during pure straight forward/backward walking."""
+
+    def __init__(self, gain: float = 0.85):
+        self.gain = gain
+        self.last_time = None
+        self.error = 0.0
+        self.correction = 0.0
+
+    def update(self, cmd3, gyro, gravity, t: float, stopping: bool = False) -> float:
+        vx, vy, wz = cmd3
+        if stopping or abs(vx) <= 0.01 or abs(vy) > 1e-6 or abs(wz) > 1e-6 or float(gravity[2]) > -0.90:
+            self.last_time = None
+            self.error = self.correction = 0.0
+            return 0.0
+        if self.last_time is not None:
+            dt = min(0.05, max(0.0, t - self.last_time))
+            yaw_rate = -float(np.dot(gravity[1:3], gyro[1:3])) / max(0.7, 1.0 - float(gravity[0]) ** 2)
+            self.error = float(np.clip(self.error + yaw_rate * dt, -0.6, 0.6))
+            gain_at_speed = np.clip((abs(vx) - 0.01) / 0.025, 0.0, 1.0)
+            target = np.clip(-self.gain * self.error, -0.18, 0.18) * gain_at_speed
+            self.correction += (1.0 - math.exp(-dt / 0.08)) * (target - self.correction)
+        self.last_time = t
+        return float(self.correction)
 
 
 # ---------------------------------------------------------------- joints
@@ -148,6 +179,8 @@ class Joints:
         lo_hi = [c.urdf_range(self.k, margin_rad) for c in self.cal]
         self.q_lo = np.array([a for a, _ in lo_hi], np.float32)
         self.q_hi = np.array([b for _, b in lo_hi], np.float32)
+        self.target_sent = np.full(len(JOINTS), np.nan, np.float32)
+        self.target_limited = np.zeros(len(JOINTS), bool)
 
     def _to_q(self, i: int, adc: int) -> float:
         return self.cal[i].to_rad(adc, self.k)
@@ -174,20 +207,23 @@ class Joints:
     def move(self, q_target: np.ndarray, q_prev: np.ndarray | None = None,
              indices=None) -> np.ndarray | None:
         """Send selected targets and return positions; unread joints retain q_prev."""
-        q_target = np.clip(q_target, self.q_lo, self.q_hi)
+        clipped = np.clip(q_target, self.q_lo, self.q_hi)
         q = np.empty(len(JOINTS), np.float32) if q_prev is None else q_prev.copy()
         indices = range(len(JOINTS)) if indices is None else indices
         self.last_failed_id = None
         for i in indices:
             sid = self.ids[i]
-            adc = int(round(self.cal[i].to_adc(float(q_target[i]), self.k)))
-            r = self.bus.transact(sid, CMD_MOVE, max(50, min(950, adc)))
+            adc = int(round(self.cal[i].to_adc(float(clipped[i]), self.k)))
+            safe_adc = max(ADC_MIN, min(ADC_MAX, adc))
+            r = self.bus.transact(sid, CMD_MOVE, safe_adc)
             if r is None:
                 self.retry_count += 1
-                r = self.bus.transact(sid, CMD_MOVE, max(50, min(950, adc)))
+                r = self.bus.transact(sid, CMD_MOVE, safe_adc)
                 if r is None:
                     self.last_failed_id = sid
                     return None
+            self.target_sent[i] = self._to_q(i, safe_adc)
+            self.target_limited[i] = clipped[i] != q_target[i] or safe_adc != adc
             q[i] = self._to_q(i, r.pos)
         return q
 
@@ -233,9 +269,12 @@ def raw_keys():
 class Commands:
     """13D command block: [vx, vy, wz, head(4), body(6)]."""
 
-    def __init__(self, vmax=(0.25, 0.15, 0.8)):
+    def __init__(self, vmax=(0.25, 0.15, 0.8), slew_per_s=(0.12, 0.12, 0.6)):
         self.vmax = vmax
+        self.slew = np.array(slew_per_s, np.float32)
+        self.goal = np.zeros(CMD_DIM, np.float32)
         self.cmd = np.zeros(CMD_DIM, np.float32)
+        self._last_t = None
         self.quit = False
         self.js = None
 
@@ -243,23 +282,71 @@ class Commands:
         self.js = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
         self.axes = [0.0] * 8
 
+    def _poll_fd(self, fd: int, vx: float, vy: float, wz: float) -> None:
+        buf = bytearray()
+        while select.select([fd], [], [], 0)[0]:
+            chunk = os.read(fd, 64)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            if buf.endswith(b"\x1b") or buf.endswith(b"\x1b[") or buf.endswith(b"\x1bO"):
+                if select.select([fd], [], [], 0.010)[0]:
+                    buf.extend(os.read(fd, 64))
+        i = 0
+        n = len(buf)
+        tokens = []
+        while i < n:
+            b0 = buf[i]
+            if b0 == 0x1B:
+                if i + 2 < n and buf[i + 1] in (0x5B, 0x4F):
+                    code = chr(buf[i + 2])
+                    tok = {"A": "up", "B": "down", "C": "right", "D": "left"}.get(code, "")
+                    if tok:
+                        tokens.append(tok)
+                    i += 3
+                    continue
+                i += 1
+                continue
+            tokens.append(chr(b0))
+            i += 1
+        for ch in tokens:
+            c = self.goal
+            prev = c[:3].copy()
+            if ch in ("up", "w", "W"):
+                if c[0] < -0.085: c[0] = -0.08
+                elif c[0] < -1e-4: c[0] = 0.0
+                elif c[0] < 0.075: c[0] = min(vx, 0.08)
+                else: c[0] = min(vx, round(float(c[0]) + 0.03, 2))
+            elif ch in ("down", "s", "S"):
+                if c[0] > 0.085: c[0] = 0.08
+                elif c[0] > 1e-4: c[0] = 0.0
+                elif c[0] > -0.075: c[0] = -min(vx, 0.08)
+                else: c[0] = max(-vx, round(float(c[0]) - 0.03, 2))
+            elif ch == "left":
+                if c[2] < -0.31: c[2] = -0.30
+                elif c[2] < -1e-4: c[2] = 0.0
+                elif c[2] < 0.29: c[2] = min(wz, 0.30)
+                else: c[2] = min(wz, round(float(c[2]) + 0.12, 2))
+            elif ch == "right":
+                if c[2] > 0.31: c[2] = 0.30
+                elif c[2] > 1e-4: c[2] = 0.0
+                elif c[2] > -0.29: c[2] = -min(wz, 0.30)
+                else: c[2] = max(-wz, round(float(c[2]) - 0.12, 2))
+            elif ch in ("a", "A"):
+                c[1] = 0.0 if c[1] < -1e-4 else min(vy, round(float(c[1]) + 0.05, 2))
+            elif ch in ("d", "D"):
+                c[1] = 0.0 if c[1] > 1e-4 else max(-vy, round(float(c[1]) - 0.05, 2))
+            elif ch == " ":
+                c[:3] = 0.0
+            if not np.allclose(c[:3], prev):
+                sys.stdout.write(f"\r[按键目标] vx={c[0]:+.2f} vy={c[1]:+.2f} wz={c[2]:+.2f}                                        \n")
+                sys.stdout.flush()
+
     def poll(self) -> None:
         vx, vy, wz = self.vmax
-        # keyboard
-        while sys.stdin.isatty() and select.select([sys.stdin], [], [], 0)[0]:
-            ch = sys.stdin.read(1)
-            if ch == "\x1b":                       # arrow keys: ESC [ A/B/C/D
-                seq = sys.stdin.read(2)
-                ch = {"[A": "up", "[B": "down", "[C": "right", "[D": "left"}.get(seq, "")
-            c = self.cmd
-            if ch == "up":    c[0] = min(vx, c[0] + 0.05)
-            elif ch == "down": c[0] = max(-vx, c[0] - 0.05)
-            elif ch == "left": c[1] = min(vy, c[1] + 0.05)
-            elif ch == "right": c[1] = max(-vy, c[1] - 0.05)
-            elif ch in "aA":  c[2] = min(wz, c[2] + 0.2)
-            elif ch in "eE":  c[2] = max(-wz, c[2] - 0.2)
-            elif ch == " ":   c[:3] = 0
-            elif ch in "qQ":  self.quit = True
+        # keyboard: MUST use unbuffered os.read(fd) — never mix select() with buffered sys.stdin.read()!
+        if sys.stdin.isatty():
+            self._poll_fd(sys.stdin.fileno(), vx, vy, wz)
         # gamepad (Linux joystick API: 8-byte events)
         if self.js is not None:
             try:
@@ -274,9 +361,16 @@ class Commands:
                 pass
             dz = lambda a: 0.0 if abs(a) < 0.12 else a  # noqa: E731
             # Xbox on xpad: 0 LX, 1 LY, 3 RX (2 is LT on most mappings)
-            self.cmd[0] = -dz(self.axes[1]) * vx
-            self.cmd[1] = -dz(self.axes[0]) * vy
-            self.cmd[2] = -dz(self.axes[3]) * wz
+            self.goal[0] = -dz(self.axes[1]) * vx
+            self.goal[1] = -dz(self.axes[0]) * vy
+            self.goal[2] = -dz(self.axes[3]) * wz
+        now = time.monotonic()
+        dt = CONTROL_DT if self._last_t is None else min(0.1, max(0.0, now - self._last_t))
+        self._last_t = now
+        stop_slew = np.array([0.32, 0.25, 1.2], np.float32)
+        eff_slew = np.where(np.abs(self.goal[:3]) < np.abs(self.cmd[:3]) - 1e-5, stop_slew, self.slew)
+        step = eff_slew * dt
+        self.cmd[:3] += np.clip(self.goal[:3] - self.cmd[:3], -step, step)
 
 
 # ---------------------------------------------------------------- main loop
@@ -301,7 +395,9 @@ def run(args) -> None:
     else:
         raise SystemExit("真机运行需要 --imu-config")
     cmds = Commands((args.max_vx, args.max_vy, args.max_wz))
-    stand = StandHold(args.stand_hold_delay_s, args.stand_hold_fade_s) if args.stand_hold else None
+    stand = StandHold(args.stand_hold_delay_s, args.stand_hold_fade_s,
+                      args.stand_hold_post_walk_delay_s) if args.stand_hold else None
+    heading = HeadingHold() if args.heading_hold else None
     if not math.isfinite(args.stand_ankle_deg) or abs(args.stand_ankle_deg) > 10:
         raise SystemExit("--stand-ankle-deg 必须在 -10 到 10 度之间")
     if args.stand_ankle_deg and stand is None and not args.hold_home:
@@ -348,10 +444,9 @@ def run(args) -> None:
             finally:
                 bus.close()
             raise
-        print("已到 HOME。按方向键/A/E 给速度，空格停，q 退出。")
+        print("已到 HOME。按键: ↑/↓ 前进后退(跨死区±0.08) | ←/→ 左右转弯 | A/D 左右横移 | 空格 急停 | Ctrl+C 安全退出")
 
-    # Legs and head_pitch stay at 50 Hz.  ID 2 (head_pitch) oscillates at 25 Hz
-    # on this robot, while the other three head/neck joints are stable there.
+    # Legs, neck pitch and head pitch update every tick; yaw and roll alternate.
     full_rate_indices = [i for i, name in enumerate(JOINTS)
                          if name not in HEAD_JOINTS or name in FULL_RATE_HEAD_JOINTS]
     slow_head_indices = [i for i, name in enumerate(JOINTS)
@@ -361,8 +456,12 @@ def run(args) -> None:
     qd_f = np.zeros(len(JOINTS), np.float32)
     worst_dt = 0.0
     loop_times = []
-    LOG = {k: [] for k in ('t', 'el', 't_pol', 'q', 'target', 'raw_action', 'action', 'gyro', 'grav', 'cmd', 'active')}
+    LOG = {k: [] for k in ('t', 'el', 't_pol', 'q', 'target', 'raw_action', 'action', 'gyro', 'grav', 'cmd',
+                          'active', 'obs', 'target_sent', 'target_limited', 'retry_count')}
     tick = 0
+    stop_reason = "quit"
+    tilt = math.nan
+    ang_vel = grav = np.full(3, np.nan, np.float32)
     control_started = time.monotonic()
     try:
         with raw_keys():
@@ -389,13 +488,19 @@ def run(args) -> None:
                 ang_vel, grav = imu.read()
                 tilt = math.degrees(math.acos(max(-1.0, min(1.0, -float(grav[2])))))
                 if switch is None and tilt > args.max_tilt:
+                    stop_reason = "tilt"
                     print(f"\n倾斜 {tilt:.0f}° > {args.max_tilt}°，卸力停止")
                     break
                 qd = qd_f
                 cmd_pol = cmds.cmd.copy()
                 cmd_pol[2] *= args.wz_scale              # policies over-turn: send less yaw than the key asks
+                if args.turn_vx_trim and not args.walk_test_vx and abs(float(cmds.goal[0])) < 1e-4 and abs(float(cmd_pol[2])) > 0.05:
+                    cmd_pol[0] += float(args.turn_vx_trim) * min(1.0, abs(float(cmd_pol[2])) / 0.25)
+                if heading is not None:
+                    cmd_pol[2] += heading.update(cmds.cmd[:3], ang_vel, grav, t0, stopping=(not args.walk_test_vx and abs(float(cmds.goal[0])) <= 0.01))
                 obs = np.concatenate([ang_vel, grav, q - home, qd, last_action, cmd_pol]).astype(np.float32)
                 if not np.isfinite(obs).all():
+                    stop_reason = "invalid_observation"
                     print("\nobs 有 NaN，卸力停止")
                     break
                 pol = policy
@@ -406,6 +511,7 @@ def run(args) -> None:
                 raw_action = (np.zeros(len(JOINTS), np.float32) if args.hold_home else
                               pol(obs).astype(np.float32))
                 if not np.isfinite(raw_action).all() or np.abs(raw_action).max() > args.max_abs_action:
+                    stop_reason = "invalid_action"
                     print(f"\n策略输出异常 max|a|={np.abs(raw_action).max():.2f}，卸力停止")
                     break
                 if args.dry_run or args.hold_home or args.policy_blend_s <= 0:
@@ -431,6 +537,7 @@ def run(args) -> None:
                 q_new = (joints.read_relaxed(q, active) if args.dry_run else
                          joints.move(target, q, active))
                 if q_new is None:
+                    stop_reason = "servo_timeout"
                     print(f"\n舵机 ID {joints.last_failed_id} 两次无应答，卸力停止")
                     break
                 sampled_at = time.monotonic()
@@ -444,11 +551,17 @@ def run(args) -> None:
                 tick += 1
                 el = time.monotonic() - t0
                 loop_times.append(el)
-                _m = np.zeros(len(JOINTS), bool); _m[active] = True
-                for _k, _v in (('t', t0), ('el', el), ('t_pol', t_pol), ('q', q), ('target', target),
-                               ('raw_action', raw_action), ('action', action), ('gyro', ang_vel),
-                               ('grav', grav), ('cmd', cmds.cmd[:3].copy()), ('active', _m)):
-                    LOG[_k].append(np.array(_v))
+                if args.log:
+                    active_mask = np.zeros(len(JOINTS), bool)
+                    active_mask[active] = True
+                    for key, value in (
+                        ('t', t0), ('el', el), ('t_pol', t_pol), ('q', q), ('target', target),
+                        ('raw_action', raw_action), ('action', action), ('gyro', ang_vel),
+                        ('grav', grav), ('cmd', cmd_pol[:3]), ('active', active_mask),
+                        ('obs', obs), ('target_sent', joints.target_sent),
+                        ('target_limited', joints.target_limited), ('retry_count', joints.retry_count),
+                    ):
+                        LOG[key].append(np.array(value))
                 worst_dt = max(worst_dt, el)
                 if tick % 50 == 0:
                     sys.stdout.write(
@@ -457,15 +570,24 @@ def run(args) -> None:
                         f"| max|a| {np.abs(action).max():.2f} | retry {joints.retry_count}   ")
                     sys.stdout.flush()
                 if args.max_ticks and tick >= args.max_ticks:
+                    stop_reason = "max_ticks"
                     break
                 time.sleep(max(0.0, CONTROL_DT - (time.monotonic() - t0)))
     except KeyboardInterrupt:
+        stop_reason = "interrupt"
         print("\n收到停止信号，正在卸力")
+    except Exception:
+        stop_reason = "exception"
+        raise
     finally:
+        stop_t = time.monotonic()
         joints.relax_all()
         bus.close()
         if LOG['t'] and args.log:
             np.savez(args.log, home=home, joints=np.array(JOINTS), policy=str(args.policy),
+                     stop_reason=stop_reason, stop_t=stop_t, stop_tilt=tilt,
+                     stop_gyro=ang_vel, stop_grav=grav, stop_retry_count=joints.retry_count,
+                     stop_servo_id=joints.last_failed_id if joints.last_failed_id is not None else -1,
                      **{k: np.stack(v) for k, v in LOG.items()})
             print(f"\n已记录 {len(LOG['t'])} 拍到 {args.log}")
         if loop_times:
@@ -497,7 +619,7 @@ def main() -> None:
                    help="摔倒（倾斜 > 45°）后切到这个起身策略，站稳后切回 --policy；给了它 --max-tilt 不生效")
     p.add_argument("--max-ticks", type=int, default=0, help="完成指定控制周期后正常退出；0 表示持续运行")
     p.add_argument("--head-rate-div", type=int, default=2, choices=[1, 2],
-                   help="头颈分频；2=除 head_pitch 外交替 25 Hz，腿和 head_pitch 仍为 50 Hz")
+                   help="2=头部偏航和侧倾交替更新，腿、脖子俯仰和头部俯仰每拍更新")
     p.add_argument("--ramp-s", type=float, default=3.0)
     p.add_argument("--hold-home", action="store_true",
                    help="首次上电测试：慢移到 HOME 后只保持 HOME，不执行策略动作")
@@ -505,6 +627,8 @@ def main() -> None:
                    help="零指令时不跑策略，动作渐变到 0 保持 HOME；给速度立即交回策略（StandHold）")
     p.add_argument("--stand-hold-delay-s", type=float, default=0.4, help="松开按键后多久开始收回 HOME")
     p.add_argument("--stand-hold-fade-s", type=float, default=0.4, help="收回 HOME 用几秒")
+    p.add_argument("--stand-hold-post-walk-delay-s", type=float,
+                   help="走过以后，速度归零到收回 HOME 的等待时间，默认同 --stand-hold-delay-s")
     p.add_argument("--stand-ankle-deg", type=float, default=0.0,
                    help="--stand-hold 或 --hold-home 的零速目标相对策略 HOME：左踝 +角度、右踝 −角度")
     p.add_argument("--yes", action="store_true", help="已确认安全条件，跳过交互式上电提示")
@@ -515,8 +639,11 @@ def main() -> None:
     p.add_argument("--max-vx", type=float, default=0.08)
     p.add_argument("--max-vy", type=float, default=0.05)
     p.add_argument("--max-wz", type=float, default=0.25)
+    p.add_argument("--turn-vx-trim", type=float, default=0.0, help="纯原地转弯时叠加的 vx 补偿(如 -0.032 抵消前移漂移)")
     p.add_argument("--wz-scale", type=float, default=1.0,
                    help="发给策略的转向指令 = 按键 × 这个系数（O21b/O22 在 0.25 rad/s 下多转 25–40%%，可设 0.75）")
+    p.add_argument("--heading-hold", action="store_true",
+                   help="实验选项：仅直向前进时用陀螺仪小幅修正航向")
     p.add_argument("--walk-test-vx", type=float, default=0.0,
                    help="一次性前进测试速度；结束后自动回到零速度")
     p.add_argument("--walk-test-delay-s", type=float, default=6.0)
@@ -525,6 +652,11 @@ def main() -> None:
     p.add_argument("--max-tilt", type=float, default=50.0, help="超过就卸力（给了 --getup-policy 时不生效）")
     p.add_argument("--limit-margin-deg", type=float, default=5.0)
     args = p.parse_args()
+    if args.stand_hold_post_walk_delay_s is not None:
+        if not args.stand_hold:
+            p.error("--stand-hold-post-walk-delay-s requires --stand-hold")
+        if not math.isfinite(args.stand_hold_post_walk_delay_s) or args.stand_hold_post_walk_delay_s < 0:
+            p.error("--stand-hold-post-walk-delay-s must be finite and nonnegative")
     if abs(args.walk_test_vx) > args.max_vx:
         p.error("abs(--walk-test-vx) must be <= --max-vx")
     run(args)

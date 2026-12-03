@@ -77,9 +77,10 @@ JOINT_ARMATURE = 0.005     # reflected rotor inertia [kg m^2] — guess, to be i
 JOINT_FRICTIONLOSS = 0.02  # [N m] — guess
 JOINT_DAMPING = 0.05       # [N m s/rad] — guess (DC-motor back-EMF scale)
 
-# Foot collision box, in the ankle link frame. Sized from left_ankle_link.STL bounds
-# (x [-0.024, 0.066], y [-0.003, 0.039], z [-0.026, 0.013]); the sole is the -z face.
-FOOT_BOX_HALF = (0.045, 0.021, 0.004)
+# Foot collision box, in the ankle link frame. Sized from the flat bottom patch of
+# left_ankle_link.STL (z <= z_min + 0.5 mm: x [-0.0158, 0.0570], y [0.0005, 0.0353]),
+# excluding the ~8.6 mm toe/heel and ~3.7 mm lateral bevels of the outer mesh AABB.
+FOOT_BOX_HALF = (0.0364, 0.0174, 0.004)
 FOOT_BOX_POS_LEFT = (0.0206, 0.0179, -0.0222)
 FOOT_SITE_POS_LEFT = (0.0206, 0.0179, -0.0262)
 

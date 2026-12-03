@@ -48,8 +48,9 @@ def lie(robot, kind, rng):
 class Loop:
     """jduck_run.py's control loop, one tick at a time."""
 
-    def __init__(self, walk, getup, cal, smap, fw, seed):
-        self.robot = S.SimRobot(cal, smap, walk.home, fw=fw, seed=seed, scene=S.SCENE_GC)
+    def __init__(self, walk, getup, cal, smap, fw, seed, stall=0.96, no_load=4.8, friction=None):
+        self.robot = S.SimRobot(cal, smap, walk.home, stall=stall, no_load=no_load,
+                                fw=fw, friction=friction, seed=seed, scene=S.SCENE_GC)
         self.bus = S.SimBus(self.robot)
         self.joints = jduck_run.Joints(self.bus, cal, smap, math.radians(5))
         self.imu = S.SimImu(self.robot)
@@ -90,6 +91,9 @@ def main():
     p.add_argument("walk", type=Path)
     p.add_argument("--getup", type=Path, default=None)
     p.add_argument("--fw", default="8,0,0")
+    p.add_argument("--stall", type=float, default=0.96, help="servo stall torque, N·m")
+    p.add_argument("--no-load", type=float, default=4.8, help="servo no-load speed, rad/s")
+    p.add_argument("--friction", type=float, default=None, help="gearbox Coulomb friction, N·m")
     p.add_argument("--seeds", type=int, default=4)
     p.add_argument("--shove", type=float, default=0.9, help="shove: trunk velocity kick, m/s")
     a = p.parse_args()
@@ -100,13 +104,13 @@ def main():
     walk = jduck_run.Policy(a.walk)
     getup = jduck_run.Policy(a.getup) if a.getup else None
     print(f"=== 走路 {a.walk.name}" + (f" + 起身 {a.getup.name}（摔倒后切换）" if getup else "（单策略）")
-          + f"  [真机控制链路 + 贴地碰撞模型, fw {a.fw}]")
+          + f"  [真机控制链路 + 贴地碰撞模型, fw {a.fw}, stall {a.stall}, noload {a.no_load}]")
     dt = jduck_run.CONTROL_DT
 
     for kind in ("face_down", "face_up", "side"):
         ok, times = 0, []
         for s in range(a.seeds):
-            L = Loop(walk, getup, cal, smap, fw, s)
+            L = Loop(walk, getup, cal, smap, fw, s, stall=a.stall, no_load=a.no_load, friction=a.friction)
             lie(L.robot, kind, np.random.default_rng(100 + s))
             L.robot.step(0.3)
             L.q = L.joints.move(L.home)
@@ -126,7 +130,7 @@ def main():
     dist = []
     for s in range(a.seeds):
         rng = np.random.default_rng(200 + s)
-        L = Loop(walk, getup, cal, smap, fw, s)
+        L = Loop(walk, getup, cal, smap, fw, s, stall=a.stall, no_load=a.no_load, friction=a.friction)
         L.cmd[0] = 0.15
         down_since, falls, recov = None, 0, 0
         x0 = L.robot.d.qpos[0]

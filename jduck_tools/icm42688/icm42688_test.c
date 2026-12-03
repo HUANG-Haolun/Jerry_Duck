@@ -67,17 +67,17 @@ static volatile int running = 1;
 
 
 /* =========================
- * Scale
+ * Scale (matching 0x27 = ±8g, ±1000 dps @ 200 Hz)
  *
- * ACCEL ±4g:
- * 8192 LSB/g
+ * ACCEL ±8g (FS_SEL=1):
+ * 4096 LSB/g
  *
- * GYRO ±500 dps:
- * 65.5 LSB/dps
+ * GYRO ±1000 dps (FS_SEL=1):
+ * 32.8 LSB/dps
  * ========================= */
 
-#define ACCEL_LSB_PER_G          8192.0f
-#define GYRO_LSB_PER_DPS         65.5f
+#define ACCEL_LSB_PER_G          4096.0f
+#define GYRO_LSB_PER_DPS         32.8f
 
 
 /* =========================
@@ -286,20 +286,9 @@ static int icm_config(void)
     printf("Configure ICM42688P...\n");
 
     /*
-     * GYRO_CONFIG0
-     *
-     * FS_SEL = 1 -> ±500 dps
-     *
-     * ODR = 100 Hz
-     *
-     * Register:
-     *
-     * FS_SEL[7:5]
-     * ODR[3:0]
-     *
-     * 500 dps = 0x20
-     * 100 Hz = 0x07
-     *
+     * GYRO_CONFIG0 (0x4F):
+     * FS_SEL[7:5] = 001 -> ±1000 dps (32.8 LSB/dps)
+     * ODR[3:0]    = 0111 -> 200 Hz
      * => 0x27
      */
 
@@ -308,12 +297,9 @@ static int icm_config(void)
 
 
     /*
-     * ACCEL_CONFIG0
-     *
-     * FS_SEL = 1 -> ±4g
-     *
-     * ODR = 100 Hz
-     *
+     * ACCEL_CONFIG0 (0x50):
+     * FS_SEL[7:5] = 001 -> ±8g (4096 LSB/g)
+     * ODR[3:0]    = 0111 -> 200 Hz
      * => 0x27
      */
 

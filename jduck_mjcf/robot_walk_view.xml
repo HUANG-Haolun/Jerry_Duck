@@ -68,7 +68,7 @@
                 <inertial pos="0.01843 0.0179 -0.016404" quat="1.76292e-05 0.72336 -1.68276e-05 0.690471" mass="0.025" diaginertia="2.29711e-05 1.8447e-05 7.24313e-06"/>
                 <joint name="left_ankle" class="servo_joint" pos="0 0 0" axis="0 1 0" range="-1.4745 1.855" actuatorfrcrange="-0.8 0.8"/>
                 <geom class="visual" type="mesh" rgba="0.75294 0.75294 0.75294 1" mesh="left_ankle_link"/>
-                <geom name="left_foot_collision" class="collision" size="0.045 0.021 0.004" pos="0.0206 0.0179 -0.0222" type="box" density="0" rgba="0.2 0.6 0.2 0.4"/>
+                <geom name="left_foot_collision" class="collision" size="0.0364 0.0174 0.004" pos="0.0206 0.0179 -0.0222" type="box" density="0" rgba="0.2 0.6 0.2 0.4"/>
                 <site name="left_foot" pos="0.0206 0.0179 -0.0262" group="3"/>
               </body>
             </body>
@@ -122,7 +122,7 @@
                 <inertial pos="0.01843 -0.0179 -0.016404" quat="1.76292e-05 0.72336 -1.68276e-05 0.690471" mass="0.025" diaginertia="2.29711e-05 1.8447e-05 7.24313e-06"/>
                 <joint name="right_ankle" class="servo_joint" pos="0 0 0" axis="0 -1 0" range="-1.8304 1.5236" actuatorfrcrange="-0.8 0.8"/>
                 <geom class="visual" type="mesh" rgba="0.75294 0.75294 0.75294 1" mesh="right_ankle_link"/>
-                <geom name="right_foot_collision" class="collision" size="0.045 0.021 0.004" pos="0.0206 -0.0179 -0.0222" type="box" density="0" rgba="0.2 0.6 0.2 0.4"/>
+                <geom name="right_foot_collision" class="collision" size="0.0364 0.0174 0.004" pos="0.0206 -0.0179 -0.0222" type="box" density="0" rgba="0.2 0.6 0.2 0.4"/>
                 <site name="right_foot" pos="0.0206 -0.0179 -0.0262" group="3"/>
               </body>
             </body>

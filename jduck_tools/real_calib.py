@@ -2,7 +2,7 @@
 
 The sim loop replays jduck_run.py exactly as it ran on the robot (board copy at
 /userdata/jduck-runtime/a8df940): per-servo bus time measured from the log (1.29 ms, sim
-default 0.74), neck/head IDs refreshed every other tick (--head-rate-div 2), qd per joint from
+default 0.74), head yaw/roll refreshed every other tick (--head-rate-div 2), qd per joint from
 its own sample times, policy blend-in. Then a grid over the unknowns (joint friction, servo
 strength, extra servo latency, gear backlash) and a distance to the real log on:
 leg target change per tick, leg/head q std, gyro std, dominant leg frequency.
@@ -31,7 +31,7 @@ from calibration import JOINTS, Calibration, load_servo_map  # noqa: E402
 
 LEGS = [*range(0, 5), *range(9, 14)]
 HEADS = [5, 6, 7, 8]
-SLOW_HEAD = [5, 7, 8]        # neck_pitch, head_yaw, head_roll: every other tick on the robot
+SLOW_HEAD = [7, 8]           # head_yaw and head_roll alternate on the robot
 DT = 0.02
 
 
@@ -124,17 +124,23 @@ def make_robot(cal, smap, home, fw, seed, friction, stall, backlash, extra_delay
 class Bus(S.SimBus):
     def __init__(self, robot, wire_s):
         super().__init__(robot)
-        self.wire = wire_s
+        self.steps_per_reply = wire_s / robot.m.opt.timestep
+        self.reply_step_remainder = 0.0
 
     def transact(self, servo_id, cmd, pos=0, timeout_s=None):
         r = self.robot.command(servo_id, cmd, pos)
-        self.robot.step(self.wire)
+        # Carry fractions across replies so 1.3 ms per servo does not become 1 ms.
+        reply_steps = self.steps_per_reply + self.reply_step_remainder
+        steps = round(reply_steps)
+        self.reply_step_remainder = reply_steps - steps
+        if steps:
+            self.robot.step(steps * self.robot.m.opt.timestep)
         return r
 
 
 def run_sim(policy, cal, smap, fw, friction, stall, backlash, extra_delay_ms, wire_s, seed=0, T=25.0, blend_s=0.0,
             damping=None, no_load=4.8, gyro_noise=0.0, cmd3=(0.0, 0.0, 0.0), fall_deg=45.0,
-            stand_hold=None, cmd_sched=None, stand_home_offset=None):
+            stand_hold=None, cmd_sched=None, stand_home_offset=None, action_ema=0.0):
     """stand_hold: a jduck_run.StandHold (zero command → hold HOME). cmd_sched: [(t_start, (vx, vy, wz)), ...]
     overrides cmd3 from each t_start on (e.g. walk 4 s, then stop)."""
     robot = make_robot(cal, smap, policy.home, fw, seed, friction, stall, backlash, extra_delay_ms, damping, no_load)
@@ -169,6 +175,8 @@ def run_sim(policy, cal, smap, fw, friction, stall, backlash, extra_delay_ms, wi
             a = a * stand_scale
             if stand_home_offset is not None:
                 a += (1.0 - stand_scale) * np.asarray(stand_home_offset) / policy.action_scale
+        if action_ema > 0:
+            a = (1 - action_ema) * a + action_ema * last
         last = a
         tgt = home + a * policy.action_scale
         active = full + SLOW_HEAD[tick % 2::2]

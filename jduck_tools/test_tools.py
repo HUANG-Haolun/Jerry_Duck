@@ -7,6 +7,7 @@ also echoes our own command first, as single-wire adapters do.
 """
 
 import math
+import os
 import shutil
 import sys
 import tempfile
@@ -16,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from calibration import Calibration, JointCal, apply_to_urdf, read_urdf_limits  # noqa: E402
+from jduck_run import Commands, HeadingHold, StandHold  # noqa: E402
 from servo_bus import (  # noqa: E402
     CMD_MOVE, CMD_RELAX, Reply, ServoBus, decode_reply, encode_command, find_replies,
 )
@@ -106,6 +108,80 @@ def test_joint_math_roundtrip_and_range():
     # sign -1: adc 800 → -300k, adc 300 → +200k
     assert math.isclose(lo, -300 * k + math.radians(5))
     assert math.isclose(hi, 200 * k - math.radians(5))
+
+
+def test_stand_hold_can_extend_only_the_post_walk_delay():
+    idle = (0.0, 0.0, 0.0)
+    forward = (0.05, 0.0, 0.0)
+    default = StandHold()
+    delayed = StandHold(post_walk_delay_s=1.1)
+
+    for controller in (default, delayed):
+        assert controller.scale(idle, 0.0) == 1.0
+        assert math.isclose(controller.scale(idle, 0.6), 0.5)
+        assert controller.scale(forward, 1.0) == 1.0
+        assert controller.scale(idle, 2.0) == 1.0
+    assert default.scale(idle, 2.9) == 0.0
+    assert delayed.scale(idle, 2.9) == 1.0
+    assert math.isclose(delayed.scale(idle, 3.3), 0.5)
+    assert delayed.scale(forward, 3.4) == 1.0
+    assert delayed.scale(idle, 3.5) == 1.0
+    assert delayed.scale(idle, 4.5) == 1.0
+    assert delayed.scale(idle, 5.1) == 0.0
+
+
+def test_heading_hold_corrects_straight_walk_and_releases_on_stop_turn_or_fall():
+    hold = HeadingHold()
+    forward = (0.05, 0.0, 0.0)
+    backward = (-0.08, 0.0, 0.0)
+    gravity = (0.0, 0.0, -1.0)
+    tilted_gravity = (0.5, 0.0, -0.866)  # > 25.8 deg (g_z > -0.90)
+    left_turn = (0.0, 0.0, 1.0)
+
+    assert hold.update(forward, left_turn, gravity, 0.0) == 0.0
+    for i in range(1, 100):
+        correction = hold.update(forward, left_turn, gravity, i * 0.02)
+        assert -0.18 <= correction < 0
+    assert math.isclose(correction, -0.18, abs_tol=1e-6)
+
+    # Stopping (Space brake) immediately releases stored yaw error
+    assert hold.update(forward, left_turn, gravity, 2.02, stopping=True) == 0.0
+    assert hold.update(forward, left_turn, gravity, 2.04) == 0.0
+
+    # Pure backward walking also holds heading
+    assert hold.update((0.0, 0.0, 0.0), left_turn, gravity, 2.98) == 0.0
+    assert hold.update(backward, left_turn, gravity, 3.00) == 0.0
+    assert hold.update(backward, left_turn, gravity, 3.04) < 0.0
+
+    # Manual yaw/strafe, zero speed, or excessive tilt resets heading hold
+    for cmd in ((0.05, 0.0, 0.1), (0.05, 0.02, 0.0), (0.0, 0.0, 0.0)):
+        assert hold.update(cmd, left_turn, gravity, 4.0) == 0.0
+        assert hold.update(forward, left_turn, gravity, 4.02) == 0.0
+    assert hold.update(forward, left_turn, tilted_gravity, 5.0) == 0.0
+
+
+def test_commands_arrow_escape_sequences_never_leak_strafe_and_skip_deadband():
+    cmds = Commands(vmax=(0.11, 0.05, 0.42))
+    r_fd, w_fd = os.pipe()
+    try:
+        # ESC [ A (UP arrow) must NOT leak trailing 'A' into left strafe vy!
+        os.write(w_fd, b"\x1b[A")
+        cmds._poll_fd(r_fd, 0.11, 0.05, 0.42)
+        assert math.isclose(float(cmds.goal[0]), 0.08, abs_tol=1e-6)
+        assert float(cmds.goal[1]) == 0.0 and float(cmds.goal[2]) == 0.0
+
+        # Second UP reaches 0.11; RIGHT arrow turns -0.30; Space clears all to 0
+        os.write(w_fd, b"\x1b[A\x1b[C")
+        cmds._poll_fd(r_fd, 0.11, 0.05, 0.42)
+        assert math.isclose(float(cmds.goal[0]), 0.11, abs_tol=1e-6)
+        assert math.isclose(float(cmds.goal[2]), -0.30, abs_tol=1e-6)
+
+        os.write(w_fd, b" ")
+        cmds._poll_fd(r_fd, 0.11, 0.05, 0.42)
+        assert list(cmds.goal[:3]) == [0.0, 0.0, 0.0]
+    finally:
+        os.close(r_fd)
+        os.close(w_fd)
 
 
 def test_save_load_and_apply_to_urdf_keeps_crlf():

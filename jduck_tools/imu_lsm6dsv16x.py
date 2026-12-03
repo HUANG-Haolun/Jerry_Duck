@@ -115,7 +115,8 @@ class Imu:
         """(ang_vel rad/s, projected_gravity unit) in the trunk_base frame."""
         gyro, acc = self.raw()
         w = gyro - self.bias
-        g_acc = -acc / max(1e-6, np.linalg.norm(acc))   # accel reads +g upward at rest
+        acc_norm = float(np.linalg.norm(acc))
+        g_acc = -acc / max(1e-6, acc_norm)   # accel reads +g upward at rest
         now = time.monotonic()
         if self.g is None:
             self.g = g_acc
@@ -123,7 +124,10 @@ class Imu:
             dt = min(0.1, now - self.t)
             # gravity is fixed in the world, so in the body frame dg/dt = -w × g
             self.g = self.g - np.cross(w, self.g) * dt
-            self.g = (1 - self.alpha) * self.g + self.alpha * g_acc
+            # Keep exact stock alpha=0.02 inside normal 0.2g..1.8g motion; only gate >2g impact spikes
+            excess_g = max(0.0, abs((acc_norm / 9.80665) - 1.0) - 0.8)
+            alpha_eff = self.alpha / (1.0 + (excess_g / 0.35) ** 2)
+            self.g = (1 - alpha_eff) * self.g + alpha_eff * g_acc
             self.g /= np.linalg.norm(self.g)
         self.t = now
         return w.astype(np.float32), self.g.astype(np.float32)
